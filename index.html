@@ -57,16 +57,27 @@ function wav(sec,beep){const sr=8000,n=Math.floor(sr*sec),b=new ArrayBuffer(44+n
   for(let i=0;i<n;i++){let s=0;if(beep){const t=i/sr;if(t<.18)s=Math.sin(2*Math.PI*880*t)*.35;else if(t>.22&&t<.42)s=Math.sin(2*Math.PI*1320*t)*.35}else s=(i%2?1:-1); // near-silent dither keeps the stream "active"
     v.setInt16(44+i*2,beep?s*32767:s,true)}
   return URL.createObjectURL(new Blob([b],{type:"audio/wav"}))}
-const CHIME=wav(.5,true);let HOLD=null;
+const CHIME=wav(.5,true);
+// Chrome on Android asks for short, temporary audio focus for clips under 5 s, so other apps
+// lower or pause their music and then carry on. A 3 s near-silent clip, looped only while
+// the voice speaks, keeps that short focus; longer clips take permanent focus and Spotify stays stopped.
+const HOLD=wav(3,false);let stopT=null;
+function release(){
+  clearTimeout(stopT);
+  try{au.pause();au.loop=false;au.currentTime=0;au.removeAttribute("src");au.load()}catch(e){}
+  try{navigator.mediaSession.metadata=null;navigator.mediaSession.playbackState="none"}catch(e){}
+}
 function setMedia(t){try{navigator.mediaSession.metadata=new MediaMetadata({title:t,artist:"Changi approach caller"})}catch(e){}}
 async function callout(t){
-  const secs=Math.max(6,t.split(/\s+/).length/2.6+2);
+  const secs=Math.max(4,t.split(/\s+/).length/2.6+1.5);
   try{au.loop=false;au.src=CHIME;await au.play()}catch(e){}
   await new Promise(r=>setTimeout(r,550));
-  try{if(HOLD)URL.revokeObjectURL(HOLD);HOLD=wav(secs,false);au.src=HOLD;au.play().catch(()=>{})}catch(e){}
+  try{au.src=HOLD;au.loop=true;au.play().catch(()=>{})}catch(e){}
   setMedia(t);
+  clearTimeout(stopT);stopT=setTimeout(release,(secs+3)*1000); // backstop if the voice never reports it finished
   const s=window.speechSynthesis;
-  if(s){s.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="en-GB";u.rate=1;u.onend=()=>{try{au.pause()}catch(e){}};s.speak(u)}
+  if(s){s.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="en-GB";u.rate=1;u.onend=()=>setTimeout(release,300);u.onerror=()=>release();s.speak(u)}
+  else release();
 }
 function unlock(){try{au.src=wav(.3,false);au.play().catch(()=>{})}catch(e){};try{speechSynthesis.speak(new SpeechSynthesisUtterance(" "))}catch(e){}}
 
@@ -148,7 +159,7 @@ $("go").addEventListener("click",()=>{
     if("geolocation"in navigator)geo=navigator.geolocation.watchPosition(p=>{me={lat:p.coords.latitude,lon:p.coords.longitude}},e=>{$("st").textContent="Location blocked: "+e.message+". Using East Coast Park."},{enableHighAccuracy:true,maximumAge:5000});
     $("now").innerHTML="<b>Listening</b><span>I'll call out the landing plane closest to you.</span>";
     scan();clearInterval(timer);timer=setInterval(scan,8000);
-  }else{clearInterval(timer);if(geo!=null)navigator.geolocation.clearWatch(geo);try{lock&&lock.release()}catch(e){};speechSynthesis.cancel();au.pause();$("now").innerHTML="<b>Stopped</b><span>Tap Start to listen again.</span>"}
+  }else{clearInterval(timer);if(geo!=null)navigator.geolocation.clearWatch(geo);try{lock&&lock.release()}catch(e){};speechSynthesis.cancel();release();$("now").innerHTML="<b>Stopped</b><span>Tap Start to listen again.</span>"}
 });
 $("test").addEventListener("click",()=>{unlock();setTimeout(()=>callout("Air India flight A I 3 4 2, from Chennai, approaching runway zero two. 1500 feet, 2.1 kilometres from you."),300)});
 }
