@@ -78,9 +78,12 @@ const SOURCES=[
   {name:"airplanes.live",url:p=>`https://api.airplanes.live/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,map:d=>d.ac||[]},
   {name:"OpenSky",url:p=>{const k=nm2deg(25);return `https://opensky-network.org/api/states/all?lamin=${(p.lat-k).toFixed(3)}&lamax=${(p.lat+k).toFixed(3)}&lomin=${(p.lon-k).toFixed(3)}&lomax=${(p.lon+k).toFixed(3)}`},
    map:d=>(d.states||[]).map(s=>({hex:s[0],flight:(s[1]||"").trim(),lon:s[5],lat:s[6],alt_baro:s[8]?"ground":(s[7]!=null?s[7]*3.281:null),track:s[10],baro_rate:s[11]!=null?s[11]*196.85:null}))},
-  {name:"adsb.lol",url:p=>`https://api.adsb.lol/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,map:d=>d.ac||[]}
+  {name:"adsb.lol",url:p=>`https://api.adsb.lol/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,map:d=>d.ac||[]},
+  {name:"adsb.fi via codetabs",url:p=>"https://api.codetabs.com/v1/proxy/?quest="+encodeURIComponent(`https://opendata.adsb.fi/api/v2/lat/${p.lat.toFixed(4)}/lon/${p.lon.toFixed(4)}/dist/25`),map:d=>d.ac||d.aircraft||[]},
+  {name:"adsb.fi via allorigins",url:p=>"https://api.allorigins.win/raw?url="+encodeURIComponent(`https://opendata.adsb.fi/api/v2/lat/${p.lat.toFixed(4)}/lon/${p.lon.toFixed(4)}/dist/25`),map:d=>d.ac||d.aircraft||[]},
+  {name:"adsb.fi via corsproxy",url:p=>"https://corsproxy.io/?url="+encodeURIComponent(`https://opendata.adsb.fi/api/v2/lat/${p.lat.toFixed(4)}/lon/${p.lon.toFixed(4)}/dist/25`),map:d=>d.ac||d.aircraft||[]}
 ];
-let srcOrder=[0,1,2,3];
+let srcOrder=SOURCES.map((_,i)=>i);
 async function fetchPlanes(p){
   const errs=[];
   for(const i of srcOrder){const S=SOURCES[i];
