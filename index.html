@@ -34,7 +34,7 @@ small.n{display:block;margin-top:18px;color:var(--mut);font-size:13px}
 <div id="now"><b>Not started</b><span>Tap Start and allow location.</span></div>
 <div id="st">Waiting</div>
 <ul id="list"></ul>
-<small class="n">Live ADS-B from adsb.lol (airplanes.live as backup). Runway is a best guess from the plane's heading. Origin comes from a public route database and is left out when unknown.</small>
+<small class="n">Live ADS-B from adsb.fi, airplanes.live, OpenSky or adsb.lol, whichever answers. Runway is a best guess from the plane's heading. Origin comes from a public route database and is left out when unknown.</small>
 </main>
 <script>
 {
@@ -72,9 +72,21 @@ function unlock(){try{au.src=wav(.3,false);au.play().catch(()=>{})}catch(e){};tr
 
 // ---- data
 async function getJSON(u,opt){const r=await fetch(u,{cache:"no-store",...opt});if(!r.ok)throw new Error(r.status);return r.json()}
+const nm2deg=nm=>nm/60;
+const SOURCES=[
+  {name:"adsb.fi",url:p=>`https://opendata.adsb.fi/api/v2/lat/${p.lat.toFixed(4)}/lon/${p.lon.toFixed(4)}/dist/25`,map:d=>d.ac||d.aircraft||[]},
+  {name:"airplanes.live",url:p=>`https://api.airplanes.live/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,map:d=>d.ac||[]},
+  {name:"OpenSky",url:p=>{const k=nm2deg(25);return `https://opensky-network.org/api/states/all?lamin=${(p.lat-k).toFixed(3)}&lamax=${(p.lat+k).toFixed(3)}&lomin=${(p.lon-k).toFixed(3)}&lomax=${(p.lon+k).toFixed(3)}`},
+   map:d=>(d.states||[]).map(s=>({hex:s[0],flight:(s[1]||"").trim(),lon:s[5],lat:s[6],alt_baro:s[8]?"ground":(s[7]!=null?s[7]*3.281:null),track:s[10],baro_rate:s[11]!=null?s[11]*196.85:null}))},
+  {name:"adsb.lol",url:p=>`https://api.adsb.lol/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,map:d=>d.ac||[]}
+];
+let srcOrder=[0,1,2,3];
 async function fetchPlanes(p){
-  const urls=[`https://api.adsb.lol/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,`https://api.airplanes.live/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`];
-  let err;for(const u of urls){try{const d=await getJSON(u);return {ac:d.ac||d.aircraft||[],src:new URL(u).host}}catch(e){err=e}}throw err;
+  const errs=[];
+  for(const i of srcOrder){const S=SOURCES[i];
+    try{const d=await getJSON(S.url(p));srcOrder=[i,...srcOrder.filter(x=>x!==i)];return {ac:S.map(d),src:S.name}}
+    catch(e){errs.push(S.name+" "+(e.message||"blocked"))}}
+  throw new Error(errs.join(", "));
 }
 async function route(ac){
   const cs=(ac.flight||"").trim();if(!cs||routes[cs]!==undefined)return routes[cs];
@@ -91,7 +103,7 @@ function who(ac){const cs=(ac.flight||"").trim();const m=/^([A-Z]{3})(\d+[A-Z]?)
   return {code:cs||ac.r||ac.hex,name:ac.t||"",say:`Flight ${(cs||ac.r||"unknown").split("").join(" ")}`}}
 function landing(ac){
   if(ac.lat==null||ac.alt_baro==="ground")return false;
-  const alt=+ac.alt_baro;if(!(alt<9000))return false;
+  if(ac.alt_baro==null)return false;const alt=+ac.alt_baro;if(!(alt<9000))return false;
   const dA=dist(ac,WSSS);if(dA>40)return false;
   const vr=ac.baro_rate??ac.geom_rate??0;if(vr>300)return false;   // climbing = departure
   if(ac.track==null)return alt<4000;
@@ -119,7 +131,7 @@ async function scan(){
 }
 function render(target){
   $("list").innerHTML=planes.slice(0,8).map(a=>{const w=who(a);
-    return `<li class="${a===target?"land":""}"><div><div class="f">${esc(w.code)} ${a.land?"· landing":""}</div><div class="c">${esc(w.name)} ${a.t?"· "+esc(a.t):""} · ${esc(a.alt_baro==="ground"?"on ground":Math.round(a.alt_baro)+" ft")}</div></div><div class="d">${a.dU.toFixed(1)} km<small>from you</small></div></li>`}).join("")||"<li><div class='c'>No planes nearby</div></li>";
+    return `<li class="${a===target?"land":""}"><div><div class="f">${esc(w.code)} ${a.land?"· landing":""}</div><div class="c">${esc(w.name)} ${a.t?"· "+esc(a.t):""} · ${esc(a.alt_baro==="ground"?"on ground":(a.alt_baro==null?"?":Math.round(a.alt_baro)+" ft"))}</div></div><div class="d">${a.dU.toFixed(1)} km<small>from you</small></div></li>`}).join("")||"<li><div class='c'>No planes nearby</div></li>";
 }
 async function wake(){try{lock=await navigator.wakeLock.request("screen")}catch(e){}}
 document.addEventListener("visibilitychange",()=>{if(on&&document.visibilityState==="visible")wake()});
