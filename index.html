@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Changi approach caller</title>
+<meta name="description" content="Speaks the plane landing at Changi that is closest to you, using live ADS-B data and your location.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--ink:light-dark(#0b0b0c,#f2f2f3);--mut:light-dark(#4a4c52,#a4a7ad);--card:light-dark(#fff,#1f2023);--ac:#ff4f00}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Geist,system-ui,sans-serif;overflow-x:clip}
+main{max-width:640px;margin:0 auto;padding:18px 16px 40px}
+h1{font-size:34px;line-height:1.05;margin:4px 0 6px}
+p{margin:0 0 12px;color:var(--mut)}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:16px 20px;min-height:56px;background:var(--card);color:var(--ink)}
+#go{background:var(--ac);color:#fff;flex:1;font-size:22px}
+#go.on{background:var(--ink);color:var(--bg)}
+#now{background:var(--ink);color:var(--bg);border-radius:18px;padding:18px;margin:14px 0;min-height:110px}
+#now b{display:block;font-size:30px;line-height:1.1}
+#now span{font-size:18px;opacity:.8}
+#st{font-size:14px;color:var(--mut);margin:6px 0}
+ul{list-style:none;padding:0;margin:0}
+li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:12px 14px;margin:6px 0}
+li.land{outline:3px solid var(--ac)}
+li .f{font-weight:700;font-size:19px}
+li .c{color:var(--mut);font-size:15px}
+li .d{font-size:22px;font-weight:700;text-align:right}
+li .d small{display:block;font-size:13px;font-weight:400;color:var(--mut)}
+small.n{display:block;margin-top:18px;color:var(--mut);font-size:13px}
+</style></head><body><main>
+<h1>Changi approach caller</h1>
+<p>Calls out the plane landing at Changi that's closest to you, once. Keep this page on screen.</p>
+<div class="row"><button id="go">Start</button><button id="test">Test voice</button></div>
+<div id="now"><b>Not started</b><span>Tap Start and allow location.</span></div>
+<div id="st">Waiting</div>
+<ul id="list"></ul>
+<small class="n">Live ADS-B from adsb.lol (airplanes.live as backup). Runway is a best guess from the plane's heading. Origin comes from a public route database and is left out when unknown.</small>
+</main>
+<script>
+{
+const WSSS={lat:1.3502,lon:103.9940};
+const AL={SIA:["SQ","Singapore Airlines"],TGW:["TR","Scoot"],AIC:["AI","Air India"],AXB:["IX","Air India Express"],IGO:["6E","IndiGo"],QFA:["QF","Qantas"],CPA:["CX","Cathay Pacific"],MAS:["MH","Malaysia Airlines"],AXM:["AK","AirAsia"],XAX:["D7","AirAsia X"],AIQ:["FD","Thai AirAsia"],AWQ:["QZ","Indonesia AirAsia"],APG:["Z2","Philippines AirAsia"],JSA:["3K","Jetstar Asia"],JST:["JQ","Jetstar"],UAE:["EK","Emirates"],QTR:["QR","Qatar Airways"],THA:["TG","Thai Airways"],GIA:["GA","Garuda Indonesia"],BAW:["BA","British Airways"],DLH:["LH","Lufthansa"],AFR:["AF","Air France"],KLM:["KL","KLM"],THY:["TK","Turkish Airlines"],ETD:["EY","Etihad"],ANA:["NH","ANA"],JAL:["JL","Japan Airlines"],KAL:["KE","Korean Air"],AAR:["OZ","Asiana"],CAL:["CI","China Airlines"],EVA:["BR","EVA Air"],CCA:["CA","Air China"],CES:["MU","China Eastern"],CSN:["CZ","China Southern"],HVN:["VN","Vietnam Airlines"],VJC:["VJ","VietJet"],PAL:["PR","Philippine Airlines"],CEB:["5J","Cebu Pacific"],ALK:["UL","SriLankan"],BBC:["BG","Biman"],UBG:["BS","US-Bangla"],ANZ:["NZ","Air New Zealand"],VOZ:["VA","Virgin Australia"],UAL:["UA","United"],DAL:["DL","Delta"],ETH:["ET","Ethiopian"],FJI:["FJ","Fiji Airways"],BTK:["ID","Batik Air"],MXD:["OD","Batik Air Malaysia"],TWB:["TW","T'way"],TZP:["ZG","Zipair"],CRK:["HX","Hong Kong Airlines"],HKE:["UO","HK Express"],SVA:["SV","Saudia"],OMA:["WY","Oman Air"],BKP:["PG","Bangkok Airways"],ITY:["AZ","ITA Airways"],SWR:["LX","Swiss"],FIN:["AY","Finnair"],SAS:["SK","SAS"],FFM:["FY","Firefly"],CXA:["MF","Xiamen Air"],CHH:["HU","Hainan Airlines"],CSZ:["ZH","Shenzhen Airlines"],CSC:["3U","Sichuan Airlines"],CDG:["SC","Shandong Airlines"],RBA:["BI","Royal Brunei"],SJX:["JX","Starlux"],TTW:["IT","Tigerair Taiwan"],TLM:["SL","Thai Lion Air"],LNI:["JT","Lion Air"],KZR:["KC","Air Astana"],MMA:["8M","Myanmar Airways"],PIA:["PK","PIA"],FDX:["FX","FedEx"],UPS:["5X","UPS"],CLX:["CV","Cargolux"],DHK:["D0","DHL"],GTI:["5Y","Atlas Air"]};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const R=6371,rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
+const dist=(a,b)=>{const dl=rad(b.lat-a.lat),dn=rad(b.lon-a.lon);const h=Math.sin(dl/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+const brg=(a,b)=>{const y=Math.sin(rad(b.lon-a.lon))*Math.cos(rad(b.lat));const x=Math.cos(rad(a.lat))*Math.sin(rad(b.lat))-Math.sin(rad(a.lat))*Math.cos(rad(b.lat))*Math.cos(rad(b.lon-a.lon));return (deg(Math.atan2(y,x))+360)%360};
+const adiff=(a,b)=>Math.abs(((a-b)%360+540)%360-180);
+let me=null,on=false,timer=null,lock=null,said=new Set(),routes={},planes=[],last=null;
+const FALLBACK={lat:1.3005,lon:103.9300}; // East Coast Park, used until GPS answers
+
+// ---- audio: play a real <audio> clip during each callout so Android/iOS give it audio focus and pause Spotify
+const au=new Audio();au.preload="auto";au.playsInline=true;
+function wav(sec,beep){const sr=8000,n=Math.floor(sr*sec),b=new ArrayBuffer(44+n*2),v=new DataView(b);
+  const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
+  for(let i=0;i<n;i++){let s=0;if(beep){const t=i/sr;if(t<.18)s=Math.sin(2*Math.PI*880*t)*.35;else if(t>.22&&t<.42)s=Math.sin(2*Math.PI*1320*t)*.35}else s=(i%2?1:-1); // near-silent dither keeps the stream "active"
+    v.setInt16(44+i*2,beep?s*32767:s,true)}
+  return URL.createObjectURL(new Blob([b],{type:"audio/wav"}))}
+const CHIME=wav(.5,true);let HOLD=null;
+function setMedia(t){try{navigator.mediaSession.metadata=new MediaMetadata({title:t,artist:"Changi approach caller"})}catch(e){}}
+async function callout(t){
+  const secs=Math.max(6,t.split(/\s+/).length/2.6+2);
+  try{au.loop=false;au.src=CHIME;await au.play()}catch(e){}
+  await new Promise(r=>setTimeout(r,550));
+  try{if(HOLD)URL.revokeObjectURL(HOLD);HOLD=wav(secs,false);au.src=HOLD;au.play().catch(()=>{})}catch(e){}
+  setMedia(t);
+  const s=window.speechSynthesis;
+  if(s){s.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="en-GB";u.rate=1;u.onend=()=>{try{au.pause()}catch(e){}};s.speak(u)}
+}
+function unlock(){try{au.src=wav(.3,false);au.play().catch(()=>{})}catch(e){};try{speechSynthesis.speak(new SpeechSynthesisUtterance(" "))}catch(e){}}
+
+// ---- data
+async function getJSON(u,opt){const r=await fetch(u,{cache:"no-store",...opt});if(!r.ok)throw new Error(r.status);return r.json()}
+async function fetchPlanes(p){
+  const urls=[`https://api.adsb.lol/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,`https://api.airplanes.live/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`];
+  let err;for(const u of urls){try{const d=await getJSON(u);return {ac:d.ac||d.aircraft||[],src:new URL(u).host}}catch(e){err=e}}throw err;
+}
+async function route(ac){
+  const cs=(ac.flight||"").trim();if(!cs||routes[cs]!==undefined)return routes[cs];
+  routes[cs]=null;
+  try{const d=await getJSON("https://api.adsb.lol/api/0/routeset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({planes:[{callsign:cs,lat:ac.lat,lng:ac.lon}]})});
+    const r=Array.isArray(d)?d[0]:null;
+    if(r&&r._airports&&r._airports.length>=2){const arr=r._airports[r._airports.length-1];const dep=r._airports[0];
+      if((arr.iata||arr.icao||"").match(/SIN|WSSS/))routes[cs]=dep.location||dep.name||dep.iata;}
+  }catch(e){}
+  return routes[cs];
+}
+function who(ac){const cs=(ac.flight||"").trim();const m=/^([A-Z]{3})(\d+[A-Z]?)$/.exec(cs);
+  if(m&&AL[m[1]])return {code:AL[m[1]][0]+" "+m[2],name:AL[m[1]][1],say:`${AL[m[1]][1]} flight ${AL[m[1]][0].split("").join(" ")} ${m[2]}`};
+  return {code:cs||ac.r||ac.hex,name:ac.t||"",say:`Flight ${(cs||ac.r||"unknown").split("").join(" ")}`}}
+function landing(ac){
+  if(ac.lat==null||ac.alt_baro==="ground")return false;
+  const alt=+ac.alt_baro;if(!(alt<9000))return false;
+  const dA=dist(ac,WSSS);if(dA>40)return false;
+  const vr=ac.baro_rate??ac.geom_rate??0;if(vr>300)return false;   // climbing = departure
+  if(ac.track==null)return alt<4000;
+  return adiff(ac.track,brg(ac,WSSS))<35;                         // pointing at Changi
+}
+function runway(ac){const t=ac.track;if(t==null)return "";
+  if(adiff(t,20)<30)return "runway zero two";if(adiff(t,200)<30)return "runway two zero";return ""}
+
+async function scan(){
+  const p=me||FALLBACK;
+  try{
+    const {ac,src}=await fetchPlanes(p);
+    planes=ac.filter(a=>a.lat!=null).map(a=>({...a,dU:dist(p,a),dA:dist(a,WSSS),land:landing(a)})).sort((a,b)=>a.dU-b.dU);
+    $("st").textContent=`${me?"GPS":"No GPS yet, using East Coast Park"} · ${planes.length} planes · ${src} · ${new Date().toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"})}`;
+    const target=planes.find(a=>a.land&&a.dU<15);
+    render(target);
+    if(on&&target&&!said.has(target.hex)){
+      said.add(target.hex);
+      const w=who(target);const from=await route(target);const rw=runway(target);
+      const t=`${w.say}${from?`, from ${from}`:""}, approaching ${rw||"Changi"}. ${Math.round(target.alt_baro/100)*100} feet, ${target.dU.toFixed(1)} kilometres from you.`;
+      $("now").innerHTML=`<b>${esc(w.code)}${from?" from "+esc(from):""}</b><span>${esc(t)}</span>`;
+      callout(t);
+    }
+  }catch(e){$("st").textContent="Can't reach live flight data ("+(e.message||e)+"). Retrying."}
+}
+function render(target){
+  $("list").innerHTML=planes.slice(0,8).map(a=>{const w=who(a);
+    return `<li class="${a===target?"land":""}"><div><div class="f">${esc(w.code)} ${a.land?"· landing":""}</div><div class="c">${esc(w.name)} ${a.t?"· "+esc(a.t):""} · ${esc(a.alt_baro==="ground"?"on ground":Math.round(a.alt_baro)+" ft")}</div></div><div class="d">${a.dU.toFixed(1)} km<small>from you</small></div></li>`}).join("")||"<li><div class='c'>No planes nearby</div></li>";
+}
+async function wake(){try{lock=await navigator.wakeLock.request("screen")}catch(e){}}
+document.addEventListener("visibilitychange",()=>{if(on&&document.visibilityState==="visible")wake()});
+let geo=null;
+$("go").addEventListener("click",()=>{
+  on=!on;$("go").classList.toggle("on",on);$("go").textContent=on?"Stop":"Start";
+  if(on){
+    unlock();wake();
+    if("geolocation"in navigator)geo=navigator.geolocation.watchPosition(p=>{me={lat:p.coords.latitude,lon:p.coords.longitude}},e=>{$("st").textContent="Location blocked: "+e.message+". Using East Coast Park."},{enableHighAccuracy:true,maximumAge:5000});
+    $("now").innerHTML="<b>Listening</b><span>I'll call out the landing plane closest to you.</span>";
+    scan();clearInterval(timer);timer=setInterval(scan,8000);
+  }else{clearInterval(timer);if(geo!=null)navigator.geolocation.clearWatch(geo);try{lock&&lock.release()}catch(e){};speechSynthesis.cancel();au.pause();$("now").innerHTML="<b>Stopped</b><span>Tap Start to listen again.</span>"}
+});
+$("test").addEventListener("click",()=>{unlock();setTimeout(()=>callout("Air India flight A I 3 4 2, from Chennai, approaching runway zero two. 1500 feet, 2.1 kilometres from you."),300)});
+}
+</script></body></html>
