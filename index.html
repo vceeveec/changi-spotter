@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Changi approach caller</title>
 <meta name="description" content="Speaks the plane landing at Changi that is closest to you, using live ADS-B data and your location.">
@@ -26,13 +27,21 @@ li .f{font-weight:700;font-size:19px}
 li .c{color:var(--mut);font-size:15px}
 li .d{font-size:22px;font-weight:700;text-align:right}
 li .d small{display:block;font-size:13px;font-weight:400;color:var(--mut)}
+.seg{display:flex;gap:6px;background:var(--card);border-radius:14px;padding:5px;margin:4px 0 10px}
+.seg button{flex:1;min-height:46px;padding:10px 8px;border-radius:10px;font-size:16px;background:transparent;color:var(--mut)}
+.seg button.sel{background:var(--ink);color:var(--bg)}
+#ver{float:right;font-size:13px;color:var(--mut)}
+#upd{display:none;width:100%;margin:6px 0;background:var(--ac);color:#fff}
 small.n{display:block;margin-top:18px;color:var(--mut);font-size:13px}
 </style></head><body><main>
 <h1>Changi approach caller</h1>
 <p>Calls out the plane landing at Changi that's closest to you, once. Keep this page on screen.</p>
+<div class="seg" role="group" aria-label="Music"><button id="m-talk">Talk over music</button><button id="m-pause">Pause music</button></div>
+<div id="mhelp" class="c" style="font-size:14px;color:var(--mut)"></div>
+<button id="upd">New version ready, tap to reload</button>
 <div class="row"><button id="go">Start</button><button id="test">Test voice</button></div>
 <div id="now"><b>Not started</b><span>Tap Start and allow location.</span></div>
-<div id="st">Waiting</div>
+<div id="st">Waiting</div><span id="ver"></span>
 <ul id="list"></ul>
 <small class="n">Live ADS-B from adsb.fi (adsb.lol or airplanes.live as backup), passed through a small relay. Runway is a best guess from the plane's heading. Origin comes from a public route database and is left out when unknown.</small>
 </main>
@@ -49,37 +58,42 @@ const adiff=(a,b)=>Math.abs(((a-b)%360+540)%360-180);
 let me=null,on=false,timer=null,lock=null,said=new Set(),routes={},planes=[],last=null;
 const FALLBACK={lat:1.3005,lon:103.9300}; // East Coast Park, used until GPS answers
 
-// ---- audio: play a real <audio> clip during each callout so Android/iOS give it audio focus and pause Spotify
+// ---- audio
+// Two modes. "talk": speech only, no <audio> element, so Spotify keeps playing (Android lowers it or plays over).
+// "pause": play a near-silent clip under 5 s (no loop, no media session) so Chrome asks for short audio focus;
+// Spotify pauses and should carry on when the clip ends. Looping or longer clips take permanent focus.
+const BUILD="v8 · 12 Dec 08:55";
+let mode=localStorage.getItem("cs-mode")||"talk";
 const au=new Audio();au.preload="auto";au.playsInline=true;
 function wav(sec,beep){const sr=8000,n=Math.floor(sr*sec),b=new ArrayBuffer(44+n*2),v=new DataView(b);
   const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
   w(0,"RIFF");v.setUint32(4,36+n*2,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*2,true);
-  for(let i=0;i<n;i++){let s=0;if(beep){const t=i/sr;if(t<.18)s=Math.sin(2*Math.PI*880*t)*.35;else if(t>.22&&t<.42)s=Math.sin(2*Math.PI*1320*t)*.35}else s=(i%2?1:-1); // near-silent dither keeps the stream "active"
+  for(let i=0;i<n;i++){let s=0;if(beep){const t=i/sr;if(t<.18)s=Math.sin(2*Math.PI*880*t)*.35;else if(t>.22&&t<.42)s=Math.sin(2*Math.PI*1320*t)*.35}else s=(i%2?1:-1);
     v.setInt16(44+i*2,beep?s*32767:s,true)}
   return URL.createObjectURL(new Blob([b],{type:"audio/wav"}))}
-const CHIME=wav(.5,true);
-// Chrome on Android asks for short, temporary audio focus for clips under 5 s, so other apps
-// lower or pause their music and then carry on. A 3 s near-silent clip, looped only while
-// the voice speaks, keeps that short focus; longer clips take permanent focus and Spotify stays stopped.
-const HOLD=wav(3,false);let stopT=null;
-function release(){
-  clearTimeout(stopT);
-  try{au.pause();au.loop=false;au.currentTime=0;au.removeAttribute("src");au.load()}catch(e){}
-  try{navigator.mediaSession.metadata=null;navigator.mediaSession.playbackState="none"}catch(e){}
-}
-function setMedia(t){try{navigator.mediaSession.metadata=new MediaMetadata({title:t,artist:"Changi approach caller"})}catch(e){}}
+const HOLD=wav(4.5,false);let speaking=false,stopT=null;
+au.addEventListener("ended",()=>{if(speaking&&mode==="pause"){au.currentTime=0;au.play().catch(()=>{})}});
+function release(){speaking=false;clearTimeout(stopT);try{au.pause();au.currentTime=0;au.removeAttribute("src");au.load()}catch(e){}}
+function speak(t,done){const s=window.speechSynthesis;if(!s){done();return}
+  s.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="en-GB";u.rate=1;u.onend=()=>setTimeout(done,250);u.onerror=done;s.speak(u)}
 async function callout(t){
-  const secs=Math.max(4,t.split(/\s+/).length/2.6+1.5);
-  try{au.loop=false;au.src=CHIME;await au.play()}catch(e){}
-  await new Promise(r=>setTimeout(r,550));
-  try{au.src=HOLD;au.loop=true;au.play().catch(()=>{})}catch(e){}
-  setMedia(t);
-  clearTimeout(stopT);stopT=setTimeout(release,(secs+3)*1000); // backstop if the voice never reports it finished
-  const s=window.speechSynthesis;
-  if(s){s.cancel();const u=new SpeechSynthesisUtterance(t);u.lang="en-GB";u.rate=1;u.onend=()=>setTimeout(release,300);u.onerror=()=>release();s.speak(u)}
-  else release();
+  if(mode==="talk"){speak(t,()=>{});return}
+  speaking=true;
+  try{au.loop=false;au.src=HOLD;au.play().catch(()=>{})}catch(e){}
+  await new Promise(r=>setTimeout(r,700)); // give Spotify a moment to pause
+  clearTimeout(stopT);stopT=setTimeout(release,(Math.max(4,t.split(/\s+/).length/2.6+1.5)+3)*1000);
+  speak(t,release);
 }
-function unlock(){try{au.src=wav(.3,false);au.play().catch(()=>{})}catch(e){};try{speechSynthesis.speak(new SpeechSynthesisUtterance(" "))}catch(e){}}
+function unlock(){try{speechSynthesis.speak(new SpeechSynthesisUtterance(" "))}catch(e){}}
+function setMode(m){mode=m;localStorage.setItem("cs-mode",m);release();
+  $("m-talk").classList.toggle("sel",m==="talk");$("m-pause").classList.toggle("sel",m==="pause");
+  $("mhelp").textContent=m==="talk"?"Music keeps playing and the voice speaks over it.":"Spotify pauses for the callout and should start again after. Some phones leave it paused.";}
+$("m-talk").addEventListener("click",()=>setMode("talk"));$("m-pause").addEventListener("click",()=>setMode("pause"));
+setMode(mode);$("ver").textContent=BUILD;
+// if the phone is showing an older cached copy, offer a reload
+async function checkVer(){try{const r=await fetch(location.pathname+"?nc="+Date.now(),{cache:"no-store"});const h=await r.text();const m=h.match(/const BUILD="([^"]+)"/);if(m&&m[1]!==BUILD)$("upd").style.display="block"}catch(e){}}
+$("upd").addEventListener("click",()=>location.replace(location.pathname+"?v="+Date.now()));
+checkVer();setInterval(checkVer,120000);
 
 // ---- data
 async function getJSON(u,opt){const c=new AbortController();const tm=setTimeout(()=>c.abort(),6000);let r;try{r=await fetch(u,{cache:"no-store",signal:c.signal,...opt})}catch(e){throw new Error(e.name==="AbortError"?"timeout":"blocked")}finally{clearTimeout(tm)}if(!r.ok)throw new Error(r.status);return r.json()}
