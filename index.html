@@ -71,7 +71,7 @@ async function callout(t){
 function unlock(){try{au.src=wav(.3,false);au.play().catch(()=>{})}catch(e){};try{speechSynthesis.speak(new SpeechSynthesisUtterance(" "))}catch(e){}}
 
 // ---- data
-async function getJSON(u,opt){const r=await fetch(u,{cache:"no-store",...opt});if(!r.ok)throw new Error(r.status);return r.json()}
+async function getJSON(u,opt){const c=new AbortController();const tm=setTimeout(()=>c.abort(),6000);let r;try{r=await fetch(u,{cache:"no-store",signal:c.signal,...opt})}catch(e){throw new Error(e.name==="AbortError"?"timeout":"blocked")}finally{clearTimeout(tm)}if(!r.ok)throw new Error(r.status);return r.json()}
 const nm2deg=nm=>nm/60;
 const SOURCES=[
   {name:"adsb.fi",url:p=>`https://opendata.adsb.fi/api/v2/lat/${p.lat.toFixed(4)}/lon/${p.lon.toFixed(4)}/dist/25`,map:d=>d.ac||d.aircraft||[]},
@@ -113,7 +113,7 @@ function runway(ac){const t=ac.track;if(t==null)return "";
   if(adiff(t,20)<30)return "runway zero two";if(adiff(t,200)<30)return "runway two zero";return ""}
 
 async function scan(){
-  const p=me||FALLBACK;
+  const p=me||FALLBACK;$("st").textContent="Checking live flight data…";
   try{
     const {ac,src}=await fetchPlanes(p);
     planes=ac.filter(a=>a.lat!=null).map(a=>({...a,dU:dist(p,a),dA:dist(a,WSSS),land:landing(a)})).sort((a,b)=>a.dU-b.dU);
