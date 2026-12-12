@@ -34,7 +34,7 @@ small.n{display:block;margin-top:18px;color:var(--mut);font-size:13px}
 <div id="now"><b>Not started</b><span>Tap Start and allow location.</span></div>
 <div id="st">Waiting</div>
 <ul id="list"></ul>
-<small class="n">Live ADS-B from adsb.fi, airplanes.live, OpenSky or adsb.lol, whichever answers. Runway is a best guess from the plane's heading. Origin comes from a public route database and is left out when unknown.</small>
+<small class="n">Live ADS-B from adsb.fi (adsb.lol or airplanes.live as backup), passed through a small relay. Runway is a best guess from the plane's heading. Origin comes from a public route database and is left out when unknown.</small>
 </main>
 <script>
 {
@@ -73,7 +73,9 @@ function unlock(){try{au.src=wav(.3,false);au.play().catch(()=>{})}catch(e){};tr
 // ---- data
 async function getJSON(u,opt){const c=new AbortController();const tm=setTimeout(()=>c.abort(),6000);let r;try{r=await fetch(u,{cache:"no-store",signal:c.signal,...opt})}catch(e){throw new Error(e.name==="AbortError"?"timeout":"blocked")}finally{clearTimeout(tm)}if(!r.ok)throw new Error(r.status);return r.json()}
 const nm2deg=nm=>nm/60;
+const RELAY="https://ercxunzmtysjvwyaegqm.supabase.co/functions/v1/changi-adsb";
 const SOURCES=[
+  {name:"relay",url:p=>`${RELAY}?lat=${p.lat.toFixed(4)}&lon=${p.lon.toFixed(4)}`,map:d=>{if(d.error)throw new Error(d.error);return d.ac||[]}},
   {name:"adsb.fi",url:p=>`https://opendata.adsb.fi/api/v2/lat/${p.lat.toFixed(4)}/lon/${p.lon.toFixed(4)}/dist/25`,map:d=>d.ac||d.aircraft||[]},
   {name:"airplanes.live",url:p=>`https://api.airplanes.live/v2/point/${p.lat.toFixed(4)}/${p.lon.toFixed(4)}/25`,map:d=>d.ac||[]},
   {name:"OpenSky",url:p=>{const k=nm2deg(25);return `https://opensky-network.org/api/states/all?lamin=${(p.lat-k).toFixed(3)}&lamax=${(p.lat+k).toFixed(3)}&lomin=${(p.lon-k).toFixed(3)}&lomax=${(p.lon+k).toFixed(3)}`},
@@ -87,14 +89,14 @@ let srcOrder=SOURCES.map((_,i)=>i);
 async function fetchPlanes(p){
   const errs=[];
   for(const i of srcOrder){const S=SOURCES[i];
-    try{const d=await getJSON(S.url(p));srcOrder=[i,...srcOrder.filter(x=>x!==i)];return {ac:S.map(d),src:S.name}}
+    try{const d=await getJSON(S.url(p));const ac=S.map(d);srcOrder=[i,...srcOrder.filter(x=>x!==i)];return {ac,src:S.name==="relay"?(d.src||"relay"):S.name}}
     catch(e){errs.push(S.name+" "+(e.message||"blocked"))}}
   throw new Error(errs.join(", "));
 }
 async function route(ac){
   const cs=(ac.flight||"").trim();if(!cs||routes[cs]!==undefined)return routes[cs];
   routes[cs]=null;
-  try{const d=await getJSON("https://api.adsb.lol/api/0/routeset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({planes:[{callsign:cs,lat:ac.lat,lng:ac.lon}]})});
+  try{const d=await getJSON(`${RELAY}?lat=${ac.lat.toFixed(4)}&lon=${ac.lon.toFixed(4)}&route=${encodeURIComponent(cs)}`);
     const r=Array.isArray(d)?d[0]:null;
     if(r&&r._airports&&r._airports.length>=2){const arr=r._airports[r._airports.length-1];const dep=r._airports[0];
       if((arr.iata||arr.icao||"").match(/SIN|WSSS/))routes[cs]=dep.location||dep.name||dep.iata;}
